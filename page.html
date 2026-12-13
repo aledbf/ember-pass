@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Ember Pass</title>
+<style>
+	/* Everything is drawn in a 16:9 frame across the window's width, so a video can show the frame
+	   alone whatever the window's shape. */
+	html, body { margin: 0; height: 100%; background: #09101F; overflow: hidden; }
+	#frame { position: fixed; left: 0; top: 50%; width: 100vw; height: 56.25vw; transform: translateY(-50%); overflow: hidden; font: 500 1.6vw "Geist Mono", ui-monospace, "DejaVu Sans Mono", monospace; color: #EAF0F6; font-variant-numeric: tabular-nums; }
+	canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+	#hud { position:absolute; inset:4% 3.5% auto; display:flex; align-items:center; gap:2vw; font:bold 2.35vw monospace; text-shadow:0 .25vw #231331; }
+	#run { margin-left:auto; font-size:2.25vw; padding:.5vw 1vw; background:#180e2de6; border-radius:.5vw; }
+	#heart { color:#ff6475; font-size:3.6vw; }
+	#coins { color:#ffdf7a; }
+	#say { position:absolute; inset:0; display:none; text-align:center; padding-top:16vw; background:linear-gradient(#1d1035cc,#200d29a8,transparent); }
+	#say strong { font:1000 8vw/1 system-ui; letter-spacing:-.05em; text-shadow:0 .65vw #402042; }
+	#say p { margin:1vw; font:bold 2.4vw monospace; letter-spacing:.1em; text-shadow:0 .25vw #231331; }
+	#frame.over #say, #frame.clear #say { display:block; animation: enter .32s ease-out; }
+	#frame.over strong { color:#ff8182; }
+	#frame.clear strong { color:#fff1a8; }
+	@keyframes enter { from {opacity:0; transform:translateY(1.5vw)} }
+	#gone { display:none; position:absolute; inset:0; background:#150e28e8; place-items:center; font:bold 2.5vw monospace; letter-spacing:.08em; }
+	#run::before { content:"● "; color:#65f5be; }
+	#frame.gone #run { visibility:hidden; }
+	#frame.gone #gone { display:grid; }
+</style>
+<div id="frame">
+	<canvas id="view" width="240" height="135"></canvas>
+	<div id="say"><strong></strong><p></p></div>
+	<div id="hud"><span id="heart"></span><span id="coins"></span><span id="run"></span></div>
+	<div id="gone">RECONNECTING…</div>
+</div>
+<script>
+	const el = (id) => document.getElementById(id);
+	const box = el('frame');
+	const c = el('view').getContext('2d');
+	let game = null,
+		misses = 0;
+	const { sin, cos, round, floor, sqrt } = Math;
+	function rect(color, x, y, w = 1, h = 1) {
+		c.fillStyle = color;
+		c.fillRect(round(x), round(y), w, h);
+	}
+	function disc(color, x, y, r) {
+		for (let i = -r; i <= r; i++) {
+			const w = floor(sqrt(r * r - i * i));
+			rect(color, x - w, y + i, w * 2 + 1);
+		}
+	}
+	// Fixed scenery. Draw it once, then composite the moving layers on each server tick.
+	const ink = '#211432',
+		gold = '#ffda73',
+		snow = '#fffae2';
+	const sky = c.createLinearGradient(0, 0, 0, 102);
+	['#241943', '#63336a', '#d45472', '#ff9864', '#ffdb8c'].forEach((v, i) => sky.addColorStop(i / 4, v));
+	rect(sky, 0, 0, 240, 135);
+	for (let i = 0; i < 65; i++) rect('#ffd6c199', (i * 73) % 240, (i * 13) % 41);
+	for (let r = 42; r > 24; r -= 3) disc('#ffb2540e', 144, 58, r);
+	disc('#fff3bb', 144, 58, 24);
+	for (let i = 0; i < 32; i++) {
+		const y = 33 + ((i * 17) % 47),
+			x = ((i * 103) % 255) - 12;
+		rect('#ffac8677', x, y, 10 + (i % 21), 1 + (i % 2));
+		rect('#ffda9766', x + 6, y - 1, 9);
+	}
+	function pine(x, y, h, color) {
+		rect(color, x, y - h, 1, h);
+		for (let j = 1; j < h * 0.85; j++) {
+			const w = floor(j * 0.31 * (0.6 + (j % 4) / 6));
+			rect(color, x - w, y - h + j, w * 2 + 1);
+		}
+	}
+	for (let layer = 0; layer < 3; layer++) {
+		const color = ['#b2556a', '#793b63', '#482957'][layer];
+		for (let x = 0; x < 240; x++) {
+			const y = round(66 + layer * 17 + 11 * sin(x / 29 + layer) + 7 * cos(x / 13 + layer) + 2 * sin(x / 4) + sin(x * 14));
+			rect(color, x, y, 1, 135 - y);
+			if (layer && x % 3 === 0) pine(x, y + 3, 5 + ((x * 23) % 10), color);
+		}
+	}
+	// A distant temple on the ridge.
+	rect('#743457', 54, 34, 1, 38);
+	for (let i = 0; i < 4; i++) {
+		const y = 41 + i * 7;
+		rect('#743457', 50 - i, y, 9 + i * 2, 10);
+		for (let j = 0; j < 5; j++) rect('#743457', 53 - i - j * 2, y + j, 3 + 2 * i + j * 4);
+		for (let s of [-1, 1]) {
+			rect('#743457', 54 + s * (10 + i), y + 3, 2, 2);
+			rect('#ffab64', 54 + s * 3, y + 5, 1, 2);
+		}
+	}
+	for (const x of [0, 5, 14, 24, 231, 238]) pine(x, 113, 35 + ((x * 13) % 34), ink);
+	for (const [a, b] of [
+		[0, 142],
+		[172, 240],
+	]) {
+		rect(ink, a, 112, b - a, 23);
+		for (let x = a; x < b; x++) {
+			const d = 1 + ((x * 19) % 5);
+			rect('#8e3653', x, 114, 1, d * 2);
+			rect('#ed6849', x, 112, 1, d);
+			rect('#ffbd59', x, 111, 1, 2);
+			if (x % 5 === 0) rect('#ff8245', x, 109 + (x % 3), 1, 3);
+		}
+	}
+	// Vermilion gate.
+	for (const x of [209, 231]) {
+		rect(ink, x, 73, 5, 39);
+		rect('#c03941', x, 75, 3, 32);
+		rect('#ff8954', x, 75, 1, 31);
+	}
+	rect(ink, 204, 80, 36, 4);
+	rect('#db4240', 204, 80, 36, 2);
+	rect('#ff8756', 206, 73, 33, 3);
+	rect(ink, 202, 70, 39, 4);
+	rect(ink, 201, 68, 6, 3);
+	rect('#ff5a3f', 219, 74, 6, 9);
+	rect(gold, 221, 76, 2, 5);
+	const backdrop = document.createElement('canvas');
+	backdrop.width = 240;
+	backdrop.height = 135;
+	backdrop.getContext('2d').drawImage(c.canvas, 0, 0);
+
+	// Two ears, a red scarf and a brush tail. Feet and fabric move separately.
+	const fox = [
+		'..w.....w...',
+		'..ww...ww...',
+		'..wpwwwwpw..',
+		'..wwwwwwww..',
+		'..wwwkwwwk..',
+		'..wwwkwwwkwk',
+		'...wpwwwwww.',
+		'..rrrrrrrr..',
+		'...sswwwr...',
+		'..sswwwwww..',
+		'..swwwwww...',
+		'...sssss....',
+	];
+	const palette = { w: snow, k: ink, p: '#ff8767', r: '#f02342', s: '#c795bb' };
+	function hero(g) {
+		const t = g.tick,
+			air = g.y < 97,
+			step = g.moving ? floor(t / 5) % 4 : 0;
+		c.save();
+		c.translate(round(g.x) + (g.faces < 0 ? 12 : 0), round(g.y));
+		c.scale(g.faces, 1);
+		for (let i = 0; i < 10; i++) {
+			const y = 8 - round(i * 0.42 + sin(t / 9 + i * 0.32) * 1.6);
+			rect(i > 6 ? '#ffa247' : snow, 2 - i, y, 1, 5 - floor(i / 4));
+			rect('#db3961', 2 - i, 7 + sin(i * 0.7 - t / 4) * 1.5, 1, 2);
+		}
+		for (const s of [-1, 1]) rect(snow, 4 + s * (air ? 4 : [2, 4, 2, 1][step]), 11, 3, air && s < 0 ? 1 : 3);
+		fox.forEach((row, y) =>
+			[...row].forEach((p, x) => {
+				if (p !== '.') rect(palette[p], x, y + (step === 1 ? -1 : 0));
+			}),
+		);
+		c.restore();
+	}
+	function draw(g) {
+		const t = g.tick;
+		c.drawImage(backdrop, 0, 0);
+		for (let i = 0; i < 5; i++) {
+			const x = ((t * 0.09 + i * 7) % 285) - 24,
+				y = 36 + ((i * 7) % 11) + sin(t / 30 + i) * 2;
+			rect(ink, x, y, 3);
+			rect(ink, x - 1, y + sin(t / 5 + i), 1);
+			rect(ink, x + 3, y + sin(t / 5 + i), 1);
+		}
+		for (let x = 142; x < 172; x++) {
+			const h = round(7 + sin(t / 6 + x) * 2 + sin(x * 5 + t / 8) * 2);
+			rect('#ed2842', x, 121, 1, 14);
+			rect('#ff6b24', x, 135 - h, 1, h);
+			rect('#fff083', x, 135 - h, 1, 2);
+		}
+		for (let i = 0; i < 44; i++) {
+			const y = 135 - ((i * 17 + t * (0.18 + (i % 4) * 0.04)) % 115);
+			rect(i % 2 ? gold : '#ff7755', (i * 47 + t * 0.17) % 240, y, 1 + (i % 2));
+		}
+		for (const [i, coin] of g.coins.entries()) {
+			if (coin.taken) continue;
+			const x = coin.x + 3,
+				y = coin.y + 2 + sin(t / 10 + i);
+			disc('#ffb12a44', x, y, 6);
+			disc('#f58321', x, y, 4);
+			disc(gold, x, y, 3);
+			rect(snow, x - 1, y - 2, 2, 2);
+			rect('#cf5823', x + 1, y, 1, 2);
+		}
+		if (g.status !== 'over') hero(g);
+		if (g.status === 'clear')
+			for (let i = 0; i < 66; i++) {
+				rect([snow, gold, '#ff4771'][i % 3], (i * 71 + sin(t / 20 + i) * 8) % 240, (i * 17 + t * 0.45) % 135, 2, 2);
+			}
+	}
+	function show(g) {
+		draw(g);
+		el('coins').textContent = '● ' + g.score + ' / 5';
+		el('heart').textContent = g.lives ? '♥' : '♡';
+		el('run').textContent = `PID ${g.pid}   :${g.port}`;
+		box.classList.toggle('over', g.status === 'over');
+		box.classList.toggle('clear', g.status === 'clear');
+		document.querySelector('#say strong').textContent = g.lives ? 'PASS CLEARED' : 'GAME OVER';
+		document.querySelector('#say p').textContent = g.lives ? g.score + ' / 5 COINS' : 'ONE LIFE. NO RETRIES.';
+	}
+	(async function watch() {
+		for (;;) {
+			try {
+				const res = await fetch('state', { signal: AbortSignal.timeout(700), cache: 'no-store' });
+				if (!res.ok) throw new Error(res.status);
+				game = await res.json();
+				show(game);
+				misses = 0;
+				box.classList.remove('gone');
+				await new Promise(requestAnimationFrame);
+			} catch {
+				if (++misses >= 2) box.classList.add('gone');
+				await new Promise((r) => setTimeout(r, 150));
+			}
+		}
+	})();
+
+	const held = { left: false, right: false, jump: false };
+	const key = { ArrowLeft: 'left', ArrowRight: 'right', ' ': 'jump', ArrowUp: 'jump' };
+	const tell = () => fetch('input', { method: 'POST', body: JSON.stringify(held), keepalive: true }).catch(() => {});
+	for (const [type, down] of [
+		['keydown', true],
+		['keyup', false],
+	]) {
+		addEventListener(type, (e) => {
+			const k = key[e.key];
+			if (!k || held[k] === down) return;
+			held[k] = down;
+			e.preventDefault();
+			tell();
+		});
+	}
+
+	window.seen = () => ({ ...game, gone: box.classList.contains('gone') });
+</script>
+</html>
